@@ -4,7 +4,8 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 -I /usr/local/bin/tv-off-sleep
+# The pin is the SHA-256 of the certificate in the TV's firmware (valid until 2034).
+ExecStart=/usr/local/bin/tv-off-sleep -tv 192.0.2.10:3001 -tv-cert-sha256 0000000000000000000000000000000000000000000000000000000000000000
 Restart=on-failure
 RestartSec=10
 DynamicUser=yes
@@ -19,7 +20,7 @@ PrivateDevices=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_UNIX
-# The library may only talk to the TV; D-Bus (for suspend) is a local socket.
+# Only the TV; D-Bus (logind, for suspend and resume) is a local socket.
 IPAddressDeny=any
 IPAddressAllow=192.0.2.10
 ProtectKernelTunables=yes

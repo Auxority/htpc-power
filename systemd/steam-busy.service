@@ -2,7 +2,7 @@
 Description=Publish whether Steam is downloading or processing shaders
 
 [Service]
-ExecStart=/usr/bin/python3 -I /usr/local/bin/steam-busy
+ExecStart=/usr/local/bin/steam-busy
 Restart=on-failure
 RestartSec=10
 DynamicUser=yes
