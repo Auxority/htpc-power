@@ -10,6 +10,8 @@ trap 'rm -rf "$build"' EXIT
 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$build/" ./cmd/...
 cp systemd/*.service deploy/install.sh "$build/"
+mkdir "$build/user"
+cp systemd/user/*.service "$build/user/"
 ssh "$host" 'rm -rf /tmp/htpc-power && mkdir /tmp/htpc-power'
-scp -q "$build"/* "$host:/tmp/htpc-power/"
+scp -q -r "$build"/* "$host:/tmp/htpc-power/"
 echo "staged on $host:/tmp/htpc-power; next, on the HTPC: sudo /tmp/htpc-power/install.sh"
