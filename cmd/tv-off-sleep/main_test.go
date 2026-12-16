@@ -195,6 +195,20 @@ func TestSuspendIsRetriedUntilTheSleepLockIsReleased(t *testing.T) {
 	host.waitForSuspend(t)
 }
 
+func TestTVBackOnWithinTheGracePeriodKeepsTheHTPCAwake(t *testing.T) {
+	tv := startFakeTV(t, sendPower("Active", "Active Standby", "Active"))
+	d, host := newDaemon()
+	d.sleepGrace = time.Second
+
+	tv.watch(context.Background(), d, nil)
+
+	select {
+	case <-host.suspended:
+		t.Error("suspended although the TV came back on within the grace period")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestRefusedSleepIsCancelledWhenTheTVTurnsOnAgain(t *testing.T) {
 	tv := startFakeTV(t, sendPower("Active", "Active Standby", "Active"))
 	d, host := newDaemon()

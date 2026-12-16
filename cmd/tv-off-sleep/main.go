@@ -30,6 +30,7 @@ const (
 	healthInterval       = 30 * time.Second
 	retryInterval        = 3 * time.Second
 	suspendRetryInterval = 30 * time.Second
+	sleepGracePeriod     = 5 * time.Second
 	clientKeyFile        = "client-key"
 )
 
@@ -64,7 +65,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	d := &daemon{suspend: logind.suspend, sleepBlockers: logind.sleepBlockers, suspendRetry: suspendRetryInterval}
+	d := &daemon{
+		suspend:       logind.suspend,
+		sleepBlockers: logind.sleepBlockers,
+		suspendRetry:  suspendRetryInterval,
+		sleepGrace:    sleepGracePeriod,
+	}
 	tv := &tvWatcher{
 		client:         newTVClient(certSHA256),
 		address:        *address,
@@ -99,6 +105,7 @@ type daemon struct {
 	suspend       func(context.Context) error
 	sleepBlockers func() string
 	suspendRetry  time.Duration
+	sleepGrace    time.Duration
 
 	// seenActive: the TV was seen on since the last resume. Right after a resume the TV is
 	// often still off; only an off after a seen on counts, or the HTPC would go straight
@@ -147,7 +154,7 @@ func (d *daemon) turnedOff(how string) {
 		return
 	}
 	d.seenActive = false
-	slog.Info("TV was turned off: suspending the HTPC", "how", how)
+	slog.Info("TV was turned off: suspending the HTPC", "how", how, "after", d.sleepGrace)
 	d.startSleep()
 }
 
@@ -177,6 +184,11 @@ func (d *daemon) startSleep() {
 	d.sleep = &pendingSleep{cancel: cancel, done: done}
 	go func() {
 		defer close(done)
+		// A TV turned off by mistake and back on within the grace period never sleeps the
+		// HTPC, and steam-busy sees a download clicked just before the TV went off.
+		if !wait(ctx, d.sleepGrace) {
+			return
+		}
 		sleepWhenAllowed(ctx, d.suspend, d.sleepBlockers, d.suspendRetry)
 	}()
 }
