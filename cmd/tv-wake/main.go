@@ -22,7 +22,7 @@ const (
 	attempts = 3
 )
 
-var broadcastAddresses = []string{"192.0.2.255", "255.255.255.255"}
+var broadcastAddresses = []string{"255.255.255.255"}
 
 func main() {
 	journal.SetDefaultLogger()

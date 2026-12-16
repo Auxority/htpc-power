@@ -153,7 +153,7 @@ func powerState(msg message) (string, error) {
 }
 
 // isStandbyRefusal tells whether the TV refused the connection because it is in standby.
-// It closes with "1008 Try Again Later (EWS)" then (seen 2026-12-15 and 12-16).
+// It closes with "1008 Try Again Later (EWS)" then.
 func isStandbyRefusal(err error) bool {
 	var closeError websocket.CloseError
 	if !errors.As(err, &closeError) {

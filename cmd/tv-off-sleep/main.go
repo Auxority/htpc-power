@@ -30,8 +30,8 @@ const (
 	healthInterval       = 30 * time.Second
 	retryInterval        = 3 * time.Second
 	suspendRetryInterval = 30 * time.Second
-	// Long enough to turn a TV switched off by mistake back on: the LG C5 took 21 s and
-	// 43 s from off to reporting "Active" again (2026-12-16; includes pressing the button).
+	// Long enough to turn a TV switched off by mistake back on: an LG C5 took 21 s and
+	// 43 s from off to reporting "Active" again, the button press included.
 	sleepGracePeriod = 60 * time.Second
 	clientKeyFile    = "client-key"
 )
@@ -42,7 +42,7 @@ var errResumed = errors.New("resumed from suspend: reconnecting")
 
 func main() {
 	journal.SetDefaultLogger()
-	address := flag.String("tv", "", "TV address as host:port, e.g. 192.0.2.10:3001")
+	address := flag.String("tv", "", "TV address as host:port, for example 192.0.2.10:3001")
 	certHex := flag.String("tv-cert-sha256", "", "SHA-256 of the TV's TLS certificate, in hex")
 	flag.Parse()
 	certSHA256, err := hex.DecodeString(strings.ReplaceAll(*certHex, ":", ""))

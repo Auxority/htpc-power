@@ -4,8 +4,8 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-# The pin is the SHA-256 of the certificate in the TV's firmware (valid until 2034).
-ExecStart=/usr/local/bin/tv-off-sleep -tv 192.0.2.10:3001 -tv-cert-sha256 0000000000000000000000000000000000000000000000000000000000000000
+EnvironmentFile=/etc/htpc-power.env
+ExecStart=/usr/local/bin/tv-off-sleep -tv ${TV_IP}:3001 -tv-cert-sha256 ${TV_CERT_SHA256}
 Restart=on-failure
 RestartSec=10
 DynamicUser=yes
@@ -20,9 +20,9 @@ PrivateDevices=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_UNIX
-# Only the TV; D-Bus (logind, for suspend and resume) is a local socket.
+# Only the local network; D-Bus (logind, for suspend and resume) is a local socket.
 IPAddressDeny=any
-IPAddressAllow=192.0.2.10
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

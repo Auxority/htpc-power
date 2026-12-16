@@ -5,7 +5,8 @@ BindsTo=dev-input-%i.device
 After=dev-input-%i.device
 
 [Service]
-ExecStart=/usr/local/bin/tv-wake -controller /dev/input/%I 00:00:5e:00:53:01
+EnvironmentFile=/etc/htpc-power.env
+ExecStart=/usr/local/bin/tv-wake -controller /dev/input/%I ${TV_MAC}
 DynamicUser=yes
 # Read access to the controller only; the input group owns /dev/input/event*.
 SupplementaryGroups=input
@@ -18,7 +19,7 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_UNIX
 IPAddressDeny=any
-IPAddressAllow=192.0.2.0/24 255.255.255.255
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 255.255.255.255
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

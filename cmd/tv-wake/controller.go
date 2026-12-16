@@ -14,8 +14,8 @@ import (
 
 const (
 	evKey = 1
-	// The Home button: Xbox-mode Bluetooth pads send KEY_MENU (HID "System Main Menu";
-	// the GuliKit on the HTPC, 2026-12-16), others BTN_MODE or KEY_HOMEPAGE.
+	// The Home button: Xbox-mode Bluetooth pads send KEY_MENU (HID "System Main Menu",
+	// for example GuliKit pads), others BTN_MODE or KEY_HOMEPAGE.
 	keyMenu     = 139
 	keyHomepage = 172
 	btnMode     = 316

@@ -77,9 +77,8 @@ func (s *sleepLock) release() {
 
 // logindInhibitor returns a function that takes a "block-weak" sleep lock from logind.
 //
-// block-weak, not block: it does not apply to the lock's own user, so Steam's Sleep (also
-// the user) still works. A block lock refused Steam's Sleep and left Steam stuck on its
-// suspend screen (2026-12-16); block-weak was tested on the HTPC the same day.
+// block-weak, not block: it does not apply to the lock's own user, so Steam's Sleep (same
+// user) still works. A block lock refuses that Sleep, and Steam stays on its suspend screen.
 func logindInhibitor() (func(why string) (io.Closer, error), error) {
 	bus, err := dbus.ConnectSystemBus()
 	if err != nil {

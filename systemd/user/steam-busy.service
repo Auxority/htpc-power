@@ -1,5 +1,5 @@
 # A user service, next to Steam: logind lets only programs in the user's session take a
-# sleep lock without a password (a system service with User=user was refused, 2026-12-16).
+# sleep lock without a password (a system service is refused).
 # The "block-weak" lock does not apply to its owner's user, so Steam's own Sleep still works.
 [Unit]
 Description=Hold off sleep while Steam downloads or processes shaders
@@ -10,7 +10,7 @@ Restart=on-failure
 RestartSec=10
 # Only Steam's logs folder is visible from /home, read-only; the rest of /home is an empty tmpfs.
 ProtectHome=tmpfs
-BindReadOnlyPaths=/home/user/.local/share/Steam/logs
+BindReadOnlyPaths=%h/.local/share/Steam/logs
 ProtectSystem=strict
 PrivateTmp=yes
 PrivateDevices=yes

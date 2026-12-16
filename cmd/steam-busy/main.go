@@ -21,13 +21,12 @@ import (
 )
 
 const (
-	contentLogPath  = "/home/user/.local/share/Steam/logs/content_log.txt"
 	procPath        = "/proc"
 	steamClientComm = "steam"
 	// /proc/<pid>/comm is cut to 15 characters: "fossilize_replay" shows as "fossilize_repla".
 	shaderCommPrefix = "fossilize_repl"
-	// Short, so a download started just before the TV goes off is already seen
-	// (15 s missed one on 2026-12-16). One check costs about 3 ms of CPU.
+	// Short, so a download that starts just before the TV turns off is seen in time.
+	// One check costs about 3 ms of CPU.
 	checkInterval = time.Second
 )
 
@@ -40,8 +39,14 @@ func main() {
 		slog.Error("connecting to logind failed", "err", err)
 		os.Exit(1)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		slog.Error("finding the home folder failed", "err", err)
+		os.Exit(1)
+	}
+	logPath := filepath.Join(home, ".local/share/Steam/logs/content_log.txt")
 	lock := &sleepLock{inhibit: inhibit}
-	contentLog := &contentLog{path: contentLogPath, appStates: map[string]string{}}
+	contentLog := &contentLog{path: logPath, appStates: map[string]string{}}
 	lastReason := ""
 	for {
 		if err := contentLog.refresh(); err != nil {

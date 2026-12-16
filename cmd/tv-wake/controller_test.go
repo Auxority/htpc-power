@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Codes as the GuliKit sent them on the HTPC (2026-12-16); Home is KEY_MENU (keyMenu).
+// Codes as a GuliKit pad sends them; Home is KEY_MENU (keyMenu).
 const (
 	evMsc    = 4
 	btnSouth = 304
