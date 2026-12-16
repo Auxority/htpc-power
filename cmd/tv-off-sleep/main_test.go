@@ -135,7 +135,7 @@ func TestTurningTheTVOffSuspendsTheHTPC(t *testing.T) {
 	tv := startFakeTV(t, sendPower("Active", "Active Standby"))
 	d, host := newDaemon()
 
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
 
 	host.waitForSuspend(t)
 }
@@ -144,7 +144,7 @@ func TestTVFoundOffRightAfterResumeKeepsTheHTPCAwake(t *testing.T) {
 	tv := startFakeTV(t, sendPower("Active Standby"))
 	d, _ := newDaemon()
 
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
 
 	if d.sleepPending() {
 		t.Error("sleep started for a TV that was never seen on")
@@ -155,9 +155,9 @@ func TestStandbyFoundOnReconnectSuspendsTheHTPC(t *testing.T) {
 	tv := startFakeTV(t, sendPower("Active"), refuseStandby)
 	d, host := newDaemon()
 
-	first := tv.watch(context.Background(), d, nil)
+	first := tv.watch(context.Background(), d, sleepSignals{})
 	d.connectionLost(first)
-	second := tv.watch(context.Background(), d, nil)
+	second := tv.watch(context.Background(), d, sleepSignals{})
 	d.connectionLost(second)
 
 	if !isStandbyRefusal(second) {
@@ -170,7 +170,7 @@ func TestStandbyRefusalRightAfterResumeKeepsTheHTPCAwake(t *testing.T) {
 	tv := startFakeTV(t, refuseStandby)
 	d, _ := newDaemon()
 
-	d.connectionLost(tv.watch(context.Background(), d, nil))
+	d.connectionLost(tv.watch(context.Background(), d, sleepSignals{}))
 
 	if d.sleepPending() {
 		t.Error("sleep started for a TV that was never seen on")
@@ -182,7 +182,7 @@ func TestSuspendIsRetriedUntilTheSleepLockIsReleased(t *testing.T) {
 	d, host := newDaemon()
 	host.lockHeld.Store(true)
 
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
 	deadline := time.Now().Add(2 * time.Second)
 	for host.refusals.Load() < 2 {
 		if time.Now().After(deadline) {
@@ -200,7 +200,7 @@ func TestTVBackOnWithinTheGracePeriodKeepsTheHTPCAwake(t *testing.T) {
 	d, host := newDaemon()
 	d.sleepGrace = time.Second
 
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
 
 	select {
 	case <-host.suspended:
@@ -214,7 +214,7 @@ func TestRefusedSleepIsCancelledWhenTheTVTurnsOnAgain(t *testing.T) {
 	d, host := newDaemon()
 	host.lockHeld.Store(true)
 
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
 
 	if d.sleepPending() {
 		t.Error("sleep still pending after the TV was turned on again")
@@ -253,7 +253,7 @@ func TestResumeEndsTheConnection(t *testing.T) {
 	resumed := make(chan struct{}, 1)
 	resumed <- struct{}{}
 
-	err := tv.watch(context.Background(), d, resumed)
+	err := tv.watch(context.Background(), d, sleepSignals{resumed: resumed})
 
 	if !errors.Is(err, errResumed) {
 		t.Fatalf("watch ended with %v, want errResumed", err)
@@ -282,7 +282,7 @@ func TestUnansweredHealthCheckDropsTheConnection(t *testing.T) {
 	tv.answerTimeout = 50 * time.Millisecond
 	d, _ := newDaemon()
 
-	err := tv.watch(context.Background(), d, nil)
+	err := tv.watch(context.Background(), d, sleepSignals{})
 
 	if err == nil || !strings.Contains(err.Error(), "health check") {
 		t.Fatalf("watch ended with %v, want the health check failure", err)
@@ -297,8 +297,8 @@ func TestPairingSavesTheKeyAndSendsItNextTime(t *testing.T) {
 	tv := startFakeTV(t, register, register)
 	d, _ := newDaemon()
 
-	tv.watch(context.Background(), d, nil)
-	tv.watch(context.Background(), d, nil)
+	tv.watch(context.Background(), d, sleepSignals{})
+	tv.watch(context.Background(), d, sleepSignals{})
 
 	saved, err := os.ReadFile(tv.keyPath)
 	if err != nil || strings.TrimSpace(string(saved)) != testKey {
@@ -324,7 +324,7 @@ func clientKeyIn(t *testing.T, register message) string {
 	if err := json.Unmarshal(register.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.PairingType != "PROMPT" || len(payload.Manifest.Permissions) != 1 {
+	if payload.PairingType != "PROMPT" || len(payload.Manifest.Permissions) != 2 {
 		t.Errorf("register payload %s, want a PROMPT pairing with the manifest", register.Payload)
 	}
 	return payload.ClientKey
@@ -335,7 +335,7 @@ func TestCertificateThatIsNotPinnedIsRefused(t *testing.T) {
 	tv.client = newTVClient(make([]byte, sha256.Size))
 	d, _ := newDaemon()
 
-	err := tv.watch(context.Background(), d, nil)
+	err := tv.watch(context.Background(), d, sleepSignals{})
 
 	if err == nil || !strings.Contains(err.Error(), "not the pinned one") {
 		t.Fatalf("watch ended with %v, want a pin mismatch", err)
@@ -374,4 +374,98 @@ func TestRefusedSuspendIsRetriedUntilAllowed(t *testing.T) {
 	if calls != 2 {
 		t.Errorf("suspend called %d times, want 2", calls)
 	}
+}
+
+// htpcSleeps announces a sleep to watch, like logind does, and reports when watch lets it go on.
+func htpcSleeps(sleeping chan<- func()) <-chan struct{} {
+	ready := make(chan struct{})
+	sleeping <- func() { close(ready) }
+	return ready
+}
+
+func waitReady(t *testing.T, ready <-chan struct{}, within time.Duration) {
+	t.Helper()
+	select {
+	case <-ready:
+	case <-time.After(within):
+		t.Fatal("the sleep was held up: watch did not let it go on")
+	}
+}
+
+func TestHTPCSleepWithTheTVOnTurnsTheTVOff(t *testing.T) {
+	turnOffs := make(chan message, 1)
+	tvOn := make(chan struct{})
+	tv := startFakeTV(t, func(t *testing.T, ctx context.Context, ws *websocket.Conn) {
+		sendPowerKeepOpen(t, ctx, ws, "Active")
+		close(tvOn)
+		readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		turnOff := readFrom(t, readCtx, ws)
+		turnOffs <- turnOff
+		writeTo(t, ctx, ws, message{ID: turnOff.ID, Type: "response", Payload: json.RawMessage(`{"returnValue":true}`)})
+		writeTo(t, ctx, ws, message{ID: "power", Type: "response", Payload: json.RawMessage(`{"returnValue":true,"state":"Suspend"}`)})
+		ws.Close(websocket.StatusNormalClosure, "")
+	})
+	d, _ := newDaemon()
+	sleeping := make(chan func(), 1)
+	go func() {
+		<-tvOn
+		time.Sleep(50 * time.Millisecond) // let watch see the TV on first
+		waitReady(t, htpcSleeps(sleeping), 2*time.Second)
+	}()
+
+	tv.watch(context.Background(), d, sleepSignals{sleeping: sleeping})
+
+	if turnOff := <-turnOffs; turnOff.Type != "request" || turnOff.URI != turnOffURI {
+		t.Errorf("after the sleep signal the TV got %+v, want a turn-off request", turnOff)
+	}
+	if d.sleepPending() {
+		t.Error("the TV going off because the HTPC sleeps started another sleep")
+	}
+}
+
+func TestHTPCSleepWithTheTVOffLeavesTheTVAlone(t *testing.T) {
+	tvOff := make(chan struct{})
+	tv := startFakeTV(t, func(t *testing.T, ctx context.Context, ws *websocket.Conn) {
+		sendPowerKeepOpen(t, ctx, ws, "Active Standby")
+		close(tvOff)
+		var msg message
+		if wsjson.Read(ctx, ws, &msg) == nil {
+			t.Errorf("TV got %+v, want nothing", msg)
+		}
+	})
+	d, _ := newDaemon()
+	sleeping := make(chan func(), 1)
+	resumed := make(chan struct{}, 1)
+	go func() {
+		<-tvOff
+		time.Sleep(50 * time.Millisecond)
+		waitReady(t, htpcSleeps(sleeping), 100*time.Millisecond)
+		resumed <- struct{}{}
+	}()
+
+	tv.watch(context.Background(), d, sleepSignals{resumed: resumed, sleeping: sleeping})
+}
+
+func TestUnansweredTurnOffDoesNotHoldUpTheSleep(t *testing.T) {
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	tvOn := make(chan struct{})
+	tv := startFakeTV(t, func(t *testing.T, ctx context.Context, ws *websocket.Conn) {
+		sendPowerKeepOpen(t, ctx, ws, "Active")
+		close(tvOn)
+		<-stop
+	})
+	tv.answerTimeout = 50 * time.Millisecond
+	d, _ := newDaemon()
+	sleeping := make(chan func(), 1)
+	resumed := make(chan struct{}, 1)
+	go func() {
+		<-tvOn
+		time.Sleep(50 * time.Millisecond)
+		waitReady(t, htpcSleeps(sleeping), time.Second)
+		resumed <- struct{}{}
+	}()
+
+	tv.watch(context.Background(), d, sleepSignals{resumed: resumed, sleeping: sleeping})
 }

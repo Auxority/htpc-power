@@ -17,10 +17,14 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-const powerStateURI = "ssap://com.webos.service.tvpower/power/getPowerState"
+const (
+	powerStateURI = "ssap://com.webos.service.tvpower/power/getPowerState"
+	turnOffURI    = "ssap://system/turnOff"
+	turnOffID     = "turnOff"
+)
 
 // LG's signed test manifest, which every webOS remote library sends. The top-level
-// permissions ask for the power state only.
+// permissions ask to read the power state and to turn the TV off.
 //
 //go:embed manifest.json
 var manifest []byte
@@ -133,6 +137,10 @@ func (c *tvConn) subscribePower(ctx context.Context) error {
 
 func (c *tvConn) pollPower(ctx context.Context) error {
 	return c.send(ctx, message{ID: "poll", Type: "request", URI: powerStateURI})
+}
+
+func (c *tvConn) turnOff(ctx context.Context) error {
+	return c.send(ctx, message{ID: turnOffID, Type: "request", URI: turnOffURI})
 }
 
 // powerState returns the state in a power message, or "" for a message without one.

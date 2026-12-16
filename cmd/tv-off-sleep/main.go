@@ -1,4 +1,5 @@
-// Command tv-off-sleep suspends the HTPC when the LG TV is turned off with its own remote.
+// Command tv-off-sleep suspends the HTPC when the LG TV is turned off with its own remote,
+// and turns the TV off when the HTPC goes to sleep some other way (Sleep in Steam).
 //
 // logind refuses the suspend while another program holds a sleep lock (steam-busy does
 // while Steam downloads or processes shaders); it retries until allowed, and stops when the
@@ -61,7 +62,7 @@ func main() {
 		slog.Error("connecting to logind failed", "err", err)
 		os.Exit(1)
 	}
-	resumed, err := logind.resumes()
+	signals, err := logind.sleepSignals()
 	if err != nil {
 		slog.Error("subscribing to logind sleep signals failed", "err", err)
 		os.Exit(1)
@@ -81,25 +82,36 @@ func main() {
 		healthInterval: healthInterval,
 		answerTimeout:  requestTimeout,
 	}
-	run(context.Background(), d, tv, resumed)
+	run(context.Background(), d, tv, signals)
 }
 
 // run keeps a connection to the TV, reconnecting until ctx ends.
-func run(ctx context.Context, d *daemon, tv *tvWatcher, resumed <-chan struct{}) {
+func run(ctx context.Context, d *daemon, tv *tvWatcher, signals sleepSignals) {
 	for {
-		err := tv.watch(ctx, d, resumed)
+		err := tv.watch(ctx, d, signals)
 		if ctx.Err() != nil {
 			return
 		}
 		d.connectionLost(err)
 		select {
 		case <-time.After(tv.retry):
-		case <-resumed:
+		case <-signals.resumed:
 			d.resumed()
+		case ready := <-signals.sleeping:
+			// Not connected: the TV cannot be turned off.
+			d.goingToSleep()
+			ready()
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+// sleepSignals carries logind's announcements. Each sleep announcement holds a function
+// that lets the suspend go on; call it once the TV is off.
+type sleepSignals struct {
+	resumed  <-chan struct{}
+	sleeping <-chan func()
 }
 
 // daemon decides when to sleep. Only the run loop calls its methods.
@@ -145,7 +157,7 @@ func (d *daemon) tvPower(state string) {
 		d.seenActive = true
 		d.cancelSleep("TV is on again")
 	case offStates[state] && !d.seenActive:
-		slog.Info("TV is off but was not seen on since the last resume: staying awake")
+		slog.Info("TV is off but was not seen on since the last resume or sleep: staying awake")
 	case offStates[state]:
 		d.turnedOff("live event")
 	}
@@ -158,6 +170,11 @@ func (d *daemon) turnedOff(how string) {
 	d.seenActive = false
 	slog.Info("TV was turned off: suspending the HTPC", "how", how, "after", d.sleepGrace)
 	d.startSleep()
+}
+
+// goingToSleep makes the TV going off now not count: the HTPC is the one going to sleep.
+func (d *daemon) goingToSleep() {
+	d.seenActive = false
 }
 
 func (d *daemon) resumed() {
@@ -251,7 +268,7 @@ type tvWatcher struct {
 
 // watch connects and follows the TV's power state until the connection fails or the
 // HTPC resumes. It always returns an error saying why it stopped.
-func (w *tvWatcher) watch(ctx context.Context, d *daemon, resumed <-chan struct{}) error {
+func (w *tvWatcher) watch(ctx context.Context, d *daemon, signals sleepSignals) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	conn, err := w.connect(ctx)
@@ -267,9 +284,34 @@ func (w *tvWatcher) watch(ctx context.Context, d *daemon, resumed <-chan struct{
 	defer health.Stop()
 	var unanswered <-chan time.Time
 	lastState := ""
+	// While the TV is being turned off, logind holds the suspend until sleepReady is called.
+	sleepReady := func() {}
+	var turnOffUnanswered <-chan time.Time
+	defer func() { sleepReady() }()
 	for {
 		select {
-		case <-resumed:
+		case ready := <-signals.sleeping:
+			d.goingToSleep()
+			tvOn := lastState != "" && !offStates[lastState]
+			if !tvOn {
+				ready()
+				continue
+			}
+			slog.Info("HTPC is going to sleep with the TV on: turning the TV off")
+			sleepReady = ready
+			turnOffCtx, cancelTurnOff := context.WithTimeout(ctx, w.answerTimeout)
+			err := conn.turnOff(turnOffCtx)
+			cancelTurnOff()
+			if err != nil {
+				return err
+			}
+			turnOffUnanswered = time.After(w.answerTimeout)
+		case <-turnOffUnanswered:
+			slog.Info("TV did not answer the turn-off: letting the HTPC sleep")
+			turnOffUnanswered = nil
+			sleepReady()
+			sleepReady = func() {}
+		case <-signals.resumed:
 			d.resumed()
 			// The socket from before the suspend is dead; events sent now would be lost.
 			return errResumed
@@ -290,6 +332,17 @@ func (w *tvWatcher) watch(ctx context.Context, d *daemon, resumed <-chan struct{
 		case msg := <-messages:
 			if msg.ID == "poll" {
 				unanswered = nil
+			}
+			if msg.ID == turnOffID {
+				if msg.Type == "error" {
+					slog.Error("TV refused to turn off", "err", msg.Error)
+				} else {
+					slog.Info("TV turned off")
+				}
+				turnOffUnanswered = nil
+				sleepReady()
+				sleepReady = func() {}
+				continue
 			}
 			state, err := powerState(msg)
 			if err != nil {
