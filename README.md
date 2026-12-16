@@ -11,8 +11,9 @@ HTPC sleeps when the TV is turned off, but not while Steam downloads or processe
 
 The TV is controlled over the network because the Arc B580's HDMI port has no CEC.
 
-`udev/92-controller-tv-wake.rules` runs `tv-wake` when a Bluetooth controller connects, so
-picking up the controller turns the TV on, also when the HTPC stayed awake for a download.
+`udev/92-controller-tv-wake.rules` starts `tv-wake-controller@<device>` for each Bluetooth
+controller: it turns the TV on when the controller connects and when its Home button is
+pressed (at most every 30 s), like a console, also while the HTPC stays awake for a download.
 
 ## Deploy
 

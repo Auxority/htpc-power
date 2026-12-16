@@ -1,10 +1,13 @@
 // Command tv-wake turns on the LG TV with Wake-on-LAN.
 //
-// The TV needs its setting "Turn on via Wi-Fi" enabled.
+// With -controller it watches a game controller instead: it wakes the TV when the
+// controller connects and when its Home button is pressed. The TV needs its setting
+// "Turn on via Wi-Fi" enabled.
 package main
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -23,17 +26,24 @@ var broadcastAddresses = []string{"192.0.2.255", "255.255.255.255"}
 
 func main() {
 	journal.SetDefaultLogger()
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: tv-wake AA:BB:CC:DD:EE:FF")
+	controller := flag.String("controller", "", "input device of a game controller to watch, e.g. /dev/input/event13")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: tv-wake [-controller /dev/input/eventN] AA:BB:CC:DD:EE:FF")
 		os.Exit(2)
 	}
-	mac, err := parseMAC(os.Args[1])
+	mac, err := parseMAC(flag.Arg(0))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	if err := wake(mac); err != nil {
-		slog.Error("wake failed", "err", err)
+	if *controller != "" {
+		err = watchController(*controller, mac)
+	} else {
+		err = wake(mac)
+	}
+	if err != nil {
+		slog.Error("tv-wake failed", "err", err)
 		os.Exit(1)
 	}
 }

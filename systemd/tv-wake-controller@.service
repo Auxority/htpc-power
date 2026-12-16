@@ -1,0 +1,27 @@
+[Unit]
+Description=Turn on the LG TV when controller %I connects or its Home button is pressed
+# Started by udev for each Bluetooth controller; stops when the controller disconnects.
+BindsTo=dev-input-%i.device
+After=dev-input-%i.device
+
+[Service]
+ExecStart=/usr/local/bin/tv-wake -controller /dev/input/%I 00:00:5e:00:53:01
+DynamicUser=yes
+# Read access to the controller only; the input group owns /dev/input/event*.
+SupplementaryGroups=input
+DevicePolicy=closed
+DeviceAllow=/dev/input/%I r
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=192.0.2.0/24 255.255.255.255
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native

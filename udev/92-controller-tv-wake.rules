@@ -1,3 +1,3 @@
-# A Bluetooth pad connecting (it reconnects when you press its button) turns the TV on,
-# also when the HTPC stayed awake for a Steam download with the TV off.
-ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_BUS}=="bluetooth", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tv-wake.service"
+# Each Bluetooth controller gets a watcher that turns the TV on when the controller connects
+# and when its Home button is pressed, also while the HTPC stays awake for a Steam download.
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_BUS}=="bluetooth", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="tv-wake-controller@%k.service"
