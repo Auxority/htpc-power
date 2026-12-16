@@ -1,16 +1,13 @@
 [Unit]
-Description=Publish whether Steam is downloading or processing shaders
+Description=Hold off sleep while Steam downloads or processes shaders
 
 [Service]
 ExecStart=/usr/local/bin/steam-busy
 Restart=on-failure
 RestartSec=10
-DynamicUser=yes
-User=steam-busy
-# The status file lives here; systemd removes it when the service stops, so a dead
-# service never leaves the HTPC waiting for Steam.
-RuntimeDirectory=steam-busy
-RuntimeDirectoryMode=0755
+# As the user, not a dynamic user: logind's "block-weak" sleep lock does not apply to its
+# owner's user, so Steam's own Sleep (also the user) still works while TV-off sleep waits.
+User=user
 # Only Steam's logs folder is visible from /home, read-only; the rest of /home is an empty tmpfs.
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/user/.local/share/Steam/logs

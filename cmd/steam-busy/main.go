@@ -1,9 +1,7 @@
-// Command steam-busy publishes whether Steam is downloading games or processing shaders.
+// Command steam-busy holds off sleep while Steam downloads games or processes shaders.
 //
-// It writes the reason to /run/steam-busy/busy while Steam is busy and removes the file
-// when Steam is idle; tv-off-sleep reads it and waits before sleeping. Not a logind block
-// inhibitor: systemd refuses every sleep while one is held, including Steam's own Sleep,
-// which then leaves Steam stuck on its suspend screen (2026-12-16).
+// It holds a logind "block-weak" sleep lock while Steam is busy, so tv-off-sleep's suspend
+// is refused until Steam is idle, while Steam's own Sleep still works.
 package main
 
 import (
@@ -24,24 +22,27 @@ import (
 
 const (
 	contentLogPath  = "/home/user/.local/share/Steam/logs/content_log.txt"
-	statusPath      = "/run/steam-busy/busy"
 	procPath        = "/proc"
 	steamClientComm = "steam"
 	// /proc/<pid>/comm is cut to 15 characters: "fossilize_replay" shows as "fossilize_repla".
 	shaderCommPrefix = "fossilize_repl"
-	pollInterval     = 15 * time.Second
-	// A crashed download can leave "Update Running" as the last logged state; never wait forever.
-	maxBusy = 4 * time.Hour
+	// Short, so a download started just before the TV goes off is already seen
+	// (15 s missed one on 2026-12-16). One check costs about 3 ms of CPU.
+	checkInterval = time.Second
 )
 
 var stateLine = regexp.MustCompile(`AppID (\d+) state changed : (.*)$`)
 
 func main() {
 	journal.SetDefaultLogger()
+	inhibit, err := logindInhibitor()
+	if err != nil {
+		slog.Error("connecting to logind failed", "err", err)
+		os.Exit(1)
+	}
+	lock := &sleepLock{inhibit: inhibit}
 	contentLog := &contentLog{path: contentLogPath, appStates: map[string]string{}}
 	lastReason := ""
-	var busySince time.Time
-	capLogged := false
 	for {
 		if err := contentLog.refresh(); err != nil {
 			slog.Error("reading Steam content log failed", "err", err)
@@ -51,27 +52,8 @@ func main() {
 			slog.Info("Steam activity", "reason", orIdle(reason))
 			lastReason = reason
 		}
-
-		if reason == "" {
-			busySince = time.Time{}
-			capLogged = false
-		} else if busySince.IsZero() {
-			busySince = time.Now()
-		}
-		capped := !busySince.IsZero() && time.Since(busySince) > maxBusy
-		if capped && !capLogged {
-			slog.Info("busy for too long: no longer holding off sleep until Steam is idle once", "limit", maxBusy)
-			capLogged = true
-		}
-
-		published := reason
-		if capped {
-			published = ""
-		}
-		if err := publish(statusPath, published); err != nil {
-			slog.Error("publishing status failed", "err", err)
-		}
-		time.Sleep(pollInterval)
+		lock.update(reason, time.Now())
+		time.Sleep(checkInterval)
 	}
 }
 
@@ -100,7 +82,9 @@ func (c *contentLog) refresh() error {
 	}
 	rotated := c.file == nil || !os.SameFile(c.file, info) || info.Size() < c.offset
 	if rotated {
+		// A new file is the new truth: states from the old one could block sleep for hours.
 		c.offset = 0
+		clear(c.appStates)
 	}
 	c.file = info
 	if info.Size() == c.offset {
@@ -184,21 +168,4 @@ func busyReason(commands []string, downloadingApps []string) string {
 		reasons = append(reasons, "downloading app "+strings.Join(downloadingApps, ", "))
 	}
 	return strings.Join(reasons, "; ")
-}
-
-// publish writes the reason, or removes the file when there is none.
-func publish(path, reason string) error {
-	if reason == "" {
-		err := os.Remove(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, []byte(reason+"\n"), 0o644); err != nil {
-		return err
-	}
-	// Rename is atomic: readers never see a half-written file.
-	return os.Rename(temporary, path)
 }

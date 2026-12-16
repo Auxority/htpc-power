@@ -1,7 +1,8 @@
 // Command tv-off-sleep suspends the HTPC when the LG TV is turned off with its own remote.
 //
-// It waits while steam-busy reports a download or shader processing, and stops waiting
-// when the TV is turned on again.
+// logind refuses the suspend while another program holds a sleep lock (steam-busy does
+// while Steam downloads or processes shaders); it retries until allowed, and stops when the
+// TV is turned on again.
 package main
 
 import (
@@ -29,7 +30,6 @@ const (
 	healthInterval       = 30 * time.Second
 	retryInterval        = 3 * time.Second
 	suspendRetryInterval = 30 * time.Second
-	steamBusyPath        = "/run/steam-busy/busy"
 	clientKeyFile        = "client-key"
 )
 
@@ -64,7 +64,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	d := &daemon{suspend: logind.suspend, busyReason: steamBusyReason, suspendRetry: suspendRetryInterval}
+	d := &daemon{suspend: logind.suspend, sleepBlockers: logind.sleepBlockers, suspendRetry: suspendRetryInterval}
 	tv := &tvWatcher{
 		client:         newTVClient(certSHA256),
 		address:        *address,
@@ -96,9 +96,9 @@ func run(ctx context.Context, d *daemon, tv *tvWatcher, resumed <-chan struct{})
 
 // daemon decides when to sleep. Only the run loop calls its methods.
 type daemon struct {
-	suspend      func(context.Context) error
-	busyReason   func() string
-	suspendRetry time.Duration
+	suspend       func(context.Context) error
+	sleepBlockers func() string
+	suspendRetry  time.Duration
 
 	// seenActive: the TV was seen on since the last resume. Right after a resume the TV is
 	// often still off; only an off after a seen on counts, or the HTPC would go straight
@@ -177,7 +177,7 @@ func (d *daemon) startSleep() {
 	d.sleep = &pendingSleep{cancel: cancel, done: done}
 	go func() {
 		defer close(done)
-		sleepWhenIdle(ctx, d.busyReason, d.suspend, d.suspendRetry)
+		sleepWhenAllowed(ctx, d.suspend, d.sleepBlockers, d.suspendRetry)
 	}()
 }
 
@@ -190,35 +190,23 @@ func (d *daemon) cancelSleep(reason string) {
 	slog.Info("pending sleep cancelled", "reason", reason)
 }
 
-// sleepWhenIdle suspends once Steam is idle, retrying while logind refuses.
-func sleepWhenIdle(ctx context.Context, busyReason func() string, suspend func(context.Context) error, retry time.Duration) {
-	waitedForSteam := false
-	for attempt := 1; ; {
-		if reason := busyReason(); reason != "" {
-			if !waitedForSteam {
-				slog.Info("waiting for Steam before sleeping", "reason", reason)
-				waitedForSteam = true
-			}
-			if !wait(ctx, retry) {
-				return
-			}
-			continue
-		}
-
+// sleepWhenAllowed suspends, retrying while logind refuses because of a sleep lock.
+func sleepWhenAllowed(ctx context.Context, suspend func(context.Context) error, sleepBlockers func() string, retry time.Duration) {
+	for attempt := 1; ; attempt++ {
 		suspendCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 		err := suspend(suspendCtx)
 		cancel()
 		if err == nil {
-			slog.Info("suspend requested", "attempt", attempt, "waited_for_steam", waitedForSteam)
+			slog.Info("suspend requested", "attempt", attempt)
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
+		// logind words a lock refusal as a polkit denial; the lock list says who is busy.
 		if attempt == 1 {
-			slog.Info("suspend refused, retrying until allowed", "every", retry, "err", err)
+			slog.Info("suspend refused, retrying until allowed", "every", retry, "held_off_by", sleepBlockers(), "err", err)
 		}
-		attempt++
 		if !wait(ctx, retry) {
 			return
 		}
@@ -235,19 +223,6 @@ func wait(ctx context.Context, d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	}
-}
-
-// steamBusyReason is what steam-busy published, or "" when Steam is idle or steam-busy is not running.
-func steamBusyReason() string {
-	content, err := os.ReadFile(steamBusyPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return ""
-	}
-	if err != nil {
-		slog.Error("reading the Steam busy status failed: not waiting for Steam", "err", err)
-		return ""
-	}
-	return strings.TrimSpace(string(content))
 }
 
 // tvWatcher keeps one connection to the TV and feeds its power states to the daemon.

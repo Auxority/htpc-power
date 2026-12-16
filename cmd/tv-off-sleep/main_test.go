@@ -98,22 +98,26 @@ func writeTo(t *testing.T, ctx context.Context, ws *websocket.Conn, msg message)
 	}
 }
 
-// fakeHost records suspend calls; Steam is idle unless busy is set.
+// fakeHost records suspend calls; logind refuses them while a sleep lock is held.
 type fakeHost struct {
 	suspended chan struct{}
-	busy      atomic.Value
+	lockHeld  atomic.Bool
+	refusals  atomic.Int32
 }
 
 func newDaemon() (*daemon, *fakeHost) {
 	host := &fakeHost{suspended: make(chan struct{}, 10)}
-	host.busy.Store("")
 	d := &daemon{
 		suspend: func(context.Context) error {
+			if host.lockHeld.Load() {
+				host.refusals.Add(1)
+				return errors.New("Access denied as the requested operation requires interactive authentication")
+			}
 			host.suspended <- struct{}{}
 			return nil
 		},
-		busyReason:   func() string { return host.busy.Load().(string) },
-		suspendRetry: 10 * time.Millisecond,
+		sleepBlockers: func() string { return "steam-busy (Steam: downloading app 570)" },
+		suspendRetry:  10 * time.Millisecond,
 	}
 	return d, host
 }
@@ -173,10 +177,28 @@ func TestStandbyRefusalRightAfterResumeKeepsTheHTPCAwake(t *testing.T) {
 	}
 }
 
-func TestSleepWaitsForSteamAndTheTVTurningOnCancelsIt(t *testing.T) {
+func TestSuspendIsRetriedUntilTheSleepLockIsReleased(t *testing.T) {
+	tv := startFakeTV(t, sendPower("Active", "Active Standby"))
+	d, host := newDaemon()
+	host.lockHeld.Store(true)
+
+	tv.watch(context.Background(), d, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for host.refusals.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("suspend was not retried while the lock was held")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	host.lockHeld.Store(false)
+
+	host.waitForSuspend(t)
+}
+
+func TestRefusedSleepIsCancelledWhenTheTVTurnsOnAgain(t *testing.T) {
 	tv := startFakeTV(t, sendPower("Active", "Active Standby", "Active"))
 	d, host := newDaemon()
-	host.busy.Store("processing shaders")
+	host.lockHeld.Store(true)
 
 	tv.watch(context.Background(), d, nil)
 
@@ -185,14 +207,14 @@ func TestSleepWaitsForSteamAndTheTVTurningOnCancelsIt(t *testing.T) {
 	}
 	select {
 	case <-host.suspended:
-		t.Error("suspended while Steam was busy")
+		t.Error("suspended while a sleep lock was held")
 	case <-time.After(50 * time.Millisecond):
 	}
 }
 
 func TestResumeCancelsPendingSleepAndResetsTheGuard(t *testing.T) {
 	d, host := newDaemon()
-	host.busy.Store("downloading app 570")
+	host.lockHeld.Store(true)
 	d.seenActive = true
 	d.turnedOff("test")
 	if !d.sleepPending() {
@@ -323,7 +345,7 @@ func TestOnlyTheStandbyCloseIsARefusal(t *testing.T) {
 	}
 }
 
-func TestSleepWhenIdleRetriesARefusedSuspend(t *testing.T) {
+func TestRefusedSuspendIsRetriedUntilAllowed(t *testing.T) {
 	calls := 0
 	suspend := func(context.Context) error {
 		calls++
@@ -333,7 +355,7 @@ func TestSleepWhenIdleRetriesARefusedSuspend(t *testing.T) {
 		return nil
 	}
 
-	sleepWhenIdle(context.Background(), func() string { return "" }, suspend, time.Millisecond)
+	sleepWhenAllowed(context.Background(), suspend, func() string { return "steam-busy" }, time.Millisecond)
 
 	if calls != 2 {
 		t.Errorf("suspend called %d times, want 2", calls)

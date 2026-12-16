@@ -6,8 +6,8 @@ HTPC sleeps when the TV is turned off, but not while Steam downloads or processe
 | Program        | What it does                                                                 |
 |----------------|------------------------------------------------------------------------------|
 | `tv-wake`      | Sends Wake-on-LAN to the TV at boot and after resume.                        |
-| `tv-off-sleep` | Follows the TV's power state over its webOS API and asks logind to suspend.  |
-| `steam-busy`   | Writes `/run/steam-busy/busy` while Steam downloads or processes shaders.    |
+| `tv-off-sleep` | Follows the TV's power state over its webOS API and asks logind to suspend; retries while a sleep lock refuses. |
+| `steam-busy`   | Holds a logind `block-weak` sleep lock while Steam downloads or processes shaders. |
 
 The TV is controlled over the network because the Arc B580's HDMI port has no CEC.
 

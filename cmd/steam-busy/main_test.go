@@ -63,6 +63,25 @@ func TestContentLogRereadsARotatedFile(t *testing.T) {
 	}
 }
 
+func TestRotatedLogForgetsDownloadsFromTheOldFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "content_log.txt")
+	log := &contentLog{path: path, appStates: map[string]string{}}
+	writeFile(t, path, "[2026-12-16 11:00:00] AppID 570 state changed : Update Running,\n"+
+		"[2026-12-16 11:00:01] AppID 730 state changed : Fully Installed,\n")
+	refresh(t, log)
+
+	if err := os.Rename(path, filepath.Join(dir, "content_log.previous.txt")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "[2026-12-16 12:00:00] AppID 730 state changed : Fully Installed,\n")
+	refresh(t, log)
+
+	if got := log.downloadingApps(); len(got) != 0 {
+		t.Fatalf("downloading %v from the old file, want none", got)
+	}
+}
+
 func TestBusyReason(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -96,28 +115,6 @@ func TestRunningCommandsReadsCommOfEveryProcess(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{"fossilize_repla", "systemd"}; !slices.Equal(got, want) {
 		t.Errorf("runningCommands = %v, want %v", got, want)
-	}
-}
-
-func TestPublishWritesAndRemovesTheStatusFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "busy")
-
-	if err := publish(path, "processing shaders"); err != nil {
-		t.Fatal(err)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil || string(content) != "processing shaders\n" {
-		t.Fatalf("status file = %q, %v; want the reason", content, err)
-	}
-
-	if err := publish(path, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Errorf("status file still there when idle: %v", err)
-	}
-	if err := publish(path, ""); err != nil {
-		t.Errorf("publishing idle twice: %v", err)
 	}
 }
 
