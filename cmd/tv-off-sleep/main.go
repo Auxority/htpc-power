@@ -30,8 +30,10 @@ const (
 	healthInterval       = 30 * time.Second
 	retryInterval        = 3 * time.Second
 	suspendRetryInterval = 30 * time.Second
-	sleepGracePeriod     = 5 * time.Second
-	clientKeyFile        = "client-key"
+	// Long enough to turn a TV switched off by mistake back on: the LG C5 took 21 s and
+	// 43 s from off to reporting "Active" again (2026-12-16; includes pressing the button).
+	sleepGracePeriod = 60 * time.Second
+	clientKeyFile    = "client-key"
 )
 
 var offStates = map[string]bool{"Active Standby": true, "Suspend": true, "Power Off": true}
