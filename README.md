@@ -29,4 +29,4 @@ with the remote. The key is kept in `/var/lib/private/tv-off-sleep/client-key`.
 ## Roll back
 
 The first commit holds the Python versions as they were installed. Restore them with
-`git show 0daa461:legacy-python/<name>` and the units from the same commit.
+`git show 64df2fd:legacy-python/<name>` and the units from the same commit.
