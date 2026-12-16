@@ -1,0 +1,33 @@
+[Unit]
+Description=Suspend the HTPC when the LG TV is turned off
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/bin/tv-off-sleep
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+User=tv-off-sleep
+StateDirectory=tv-off-sleep
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+# The library may only talk to the TV; D-Bus (for suspend) is a local socket.
+IPAddressDeny=any
+IPAddressAllow=192.0.2.10
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

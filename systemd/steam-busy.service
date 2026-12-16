@@ -1,0 +1,32 @@
+[Unit]
+Description=Publish whether Steam is downloading or processing shaders
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/bin/steam-busy
+Restart=on-failure
+RestartSec=10
+DynamicUser=yes
+User=steam-busy
+# The status file lives here; systemd removes it when the service stops, so a dead
+# service never leaves the HTPC waiting for Steam.
+RuntimeDirectory=steam-busy
+RuntimeDirectoryMode=0755
+# Only Steam's logs folder is visible from /home, read-only; the rest of /home is an empty tmpfs.
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/user/.local/share/Steam/logs
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

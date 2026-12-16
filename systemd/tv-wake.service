@@ -1,0 +1,29 @@
+[Unit]
+Description=Turn on the LG TV over Wake-on-LAN at boot and after resume
+Wants=network-online.target
+After=network-online.target suspend.target
+
+[Service]
+Type=oneshot
+# network-online.target is only reached once per boot; after resume nm-online waits for Wi-Fi.
+ExecStartPre=/usr/bin/nm-online -q -t 30
+ExecStart=/usr/local/bin/tv-wake 00:00:5e:00:53:01
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=192.0.2.0/24 255.255.255.255
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target suspend.target

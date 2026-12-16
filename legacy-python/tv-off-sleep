@@ -1,0 +1,267 @@
+#!/usr/bin/python3 -I
+"""Suspend the HTPC when the LG TV is turned off with its own remote."""
+import asyncio
+import logging
+import os
+import sys
+import time
+
+from bscpylgtv import WebOsClient
+
+TV_IP = "192.0.2.10"
+KEY_FILE = "/var/lib/tv-off-sleep/key.sqlite"
+OFF_STATES = {"Active Standby", "Suspend", "Power Off"}
+HEALTH_CHECK_SECONDS = 30
+REQUEST_TIMEOUT_SECONDS = 10
+CONNECT_TIMEOUT_SECONDS = 30
+RETRY_SECONDS = 3
+SUSPEND_RETRY_SECONDS = 30
+TICK_SECONDS = 1
+# Wall clock runs on during suspend, the monotonic clock does not: a gap means we resumed.
+RESUME_GAP_SECONDS = 5
+# What the TV answers in standby when asked to connect (seen in trial 3, 12-15).
+STANDBY_REFUSAL = "Try Again Later"
+STEAM_BUSY_FILE = "/run/steam-busy/busy"
+# time.monotonic() does not advance during suspend, so sleeping never trips the watchdog.
+WATCHDOG_LIMIT_SECONDS = 120
+WATCHDOG_INTERVAL_SECONDS = 15
+
+log = logging.getLogger("tv-off-sleep")
+
+
+def describe(error):
+    message = str(error).replace("\n", " ")[:200]
+    return f"{type(error).__name__}: {message}"
+
+
+async def suspend_host():
+    """Returns (succeeded, systemctl output)."""
+    process = await asyncio.create_subprocess_exec(
+        "systemctl", "suspend",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    output, _ = await process.communicate()
+    return process.returncode == 0, output.decode().strip()
+
+
+def steam_busy_reason():
+    """The reason steam-busy published, or "" when Steam is idle or steam-busy is not running."""
+    try:
+        with open(STEAM_BUSY_FILE) as status_file:
+            return status_file.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+class SleepRequest:
+    """A pending sleep that outlives the TV connection: the TV drops it in standby.
+
+    Waits while steam-busy reports a download or shader processing, and retries if
+    logind refuses; stops when the TV is turned on again.
+    """
+
+    def __init__(self):
+        self.task = None
+
+    def pending(self):
+        return self.task is not None and not self.task.done()
+
+    def start(self):
+        if self.pending():
+            return
+        self.task = asyncio.create_task(self.run(), name="sleep-request")
+
+    def cancel(self, reason):
+        if not self.pending():
+            return
+        self.task.cancel()
+        log.info("pending sleep cancelled: %s", reason)
+
+    async def run(self):
+        attempts = 0
+        waited_for_steam = False
+        while True:
+            busy = steam_busy_reason()
+            if busy:
+                if not waited_for_steam:
+                    log.info("waiting for Steam before sleeping: %s", busy)
+                    waited_for_steam = True
+                await asyncio.sleep(SUSPEND_RETRY_SECONDS)
+                continue
+            attempts += 1
+            succeeded, output = await suspend_host()
+            if succeeded:
+                log.info("suspend requested (attempt %d%s)", attempts, ", Steam is idle now" if waited_for_steam else "")
+                return
+            if attempts == 1:
+                log.info("suspend refused, retrying every %d s until allowed: %s", SUSPEND_RETRY_SECONDS, output)
+            await asyncio.sleep(SUSPEND_RETRY_SECONDS)
+
+
+class ResumeDetector:
+    def __init__(self, wall_clock=time.time, monotonic_clock=time.monotonic):
+        self.wall_clock = wall_clock
+        self.monotonic_clock = monotonic_clock
+        self.offset = self.wall_clock() - self.monotonic_clock()
+
+    def resumed(self):
+        offset = self.wall_clock() - self.monotonic_clock()
+        gap = offset - self.offset
+        self.offset = offset
+        return gap > RESUME_GAP_SECONDS
+
+
+class TvState:
+    """What we know about the TV across connections.
+
+    seen_active: the TV was seen on since the last resume. Right after a resume the TV is
+    often still off; only an off after a seen on counts, or the HTPC would go straight back
+    to sleep.
+    """
+
+    def __init__(self, sleep_request):
+        self.sleep_request = sleep_request
+        self.seen_active = False
+
+    def on_resume(self):
+        self.seen_active = False
+
+    def turned_off(self, how):
+        if not self.seen_active:
+            return
+        self.seen_active = False
+        log.info("TV was turned off (%s): suspending the HTPC", how)
+        self.sleep_request.start()
+
+    def connect_failed(self, error):
+        # An off while we were disconnected (e.g. just after resume) is never pushed to us;
+        # the TV's standby refusal is how we find out.
+        if STANDBY_REFUSAL in str(error):
+            self.turned_off("found in standby on reconnect")
+
+
+class PowerWatcher:
+    """Tracks the TV power state pushed over one connection."""
+
+    def __init__(self, tv):
+        self.last_state = None
+        self.tv = tv
+
+    async def on_power(self, payload):
+        state = (payload or {}).get("state")
+        if state is None or state == self.last_state:
+            return
+        log.info("TV power state %s -> %s", self.last_state, state)
+        self.last_state = state
+        if state == "Active":
+            self.tv.seen_active = True
+            self.tv.sleep_request.cancel("TV is on again")
+        elif state in OFF_STATES:
+            self.tv.turned_off("live event")
+
+
+class Heartbeat:
+    def __init__(self):
+        self.last_beat = time.monotonic()
+
+    def beat(self):
+        self.last_beat = time.monotonic()
+
+    def silent_seconds(self):
+        return time.monotonic() - self.last_beat
+
+
+def dump_pending_tasks():
+    for task in asyncio.all_tasks():
+        log.error("pending task %s:", task.get_name())
+        task.print_stack(file=sys.stdout)
+    sys.stdout.flush()
+
+
+async def watchdog(heartbeat):
+    # Safety net for library hangs: dump where every task waits, then exit so systemd
+    # restarts a clean daemon. Added after a bscpylgtv deadlock (see watch_one_connection).
+    while True:
+        await asyncio.sleep(WATCHDOG_INTERVAL_SECONDS)
+        silent = heartbeat.silent_seconds()
+        if silent > WATCHDOG_LIMIT_SECONDS:
+            log.error("no heartbeat for %.0f s: dumping tasks and exiting for a restart", silent)
+            dump_pending_tasks()
+            os._exit(1)
+
+
+async def bounded(awaitable, timeout):
+    """wait_for that turns a cancellation coming from bscpylgtv into ConnectionError.
+
+    When the TV closes the socket, bscpylgtv cancels every pending request future. That
+    surfaces here as CancelledError, which `except Exception` does not catch (crash 12-16).
+    """
+    try:
+        return await asyncio.wait_for(awaitable, timeout=timeout)
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise  # we are really being cancelled
+        raise ConnectionError("request cancelled by bscpylgtv: connection closed") from None
+
+
+async def disconnect_quietly(client):
+    try:
+        await bounded(client.disconnect(), REQUEST_TIMEOUT_SECONDS)
+    except Exception as error:
+        log.info("disconnect failed: %s", describe(error))
+
+
+async def sleep_watching_for_resume(seconds, heartbeat, resume, tv):
+    """Sleeps in short ticks so a resume is noticed within a second, not after a health check."""
+    for _ in range(int(seconds / TICK_SECONDS)):
+        heartbeat.beat()
+        await asyncio.sleep(TICK_SECONDS)
+        if resume.resumed():
+            tv.on_resume()
+            return True
+    return False
+
+
+async def watch_one_connection(status, heartbeat, resume, tv):
+    watcher = PowerWatcher(tv)
+    # states=[] and our own subscription: bscpylgtv 0.5.5's built-in power state handler calls
+    # disconnect() from inside a callback task that the disconnect cleanup waits for, which
+    # deadlocks every time the TV goes to standby (stack dump 12-16).
+    client = await WebOsClient.create(TV_IP, key_file_path=KEY_FILE, states=[])
+    try:
+        await bounded(client.connect(), CONNECT_TIMEOUT_SECONDS)
+        await bounded(client.subscribe_power(watcher.on_power), REQUEST_TIMEOUT_SECONDS)
+        status["reachable"] = True
+        log.info("connected to TV")
+        while True:
+            if await sleep_watching_for_resume(HEALTH_CHECK_SECONDS, heartbeat, resume, tv):
+                # The socket from before the suspend is dead; events sent now would be lost.
+                raise ConnectionError("resumed from suspend: reconnecting")
+            # The library does not notice when the TV drops the socket in standby; a request does.
+            await bounded(client.get_power_state(), REQUEST_TIMEOUT_SECONDS)
+    finally:
+        await disconnect_quietly(client)
+
+
+async def main():
+    status = {"reachable": None}
+    heartbeat = Heartbeat()
+    resume = ResumeDetector()
+    tv = TvState(SleepRequest())
+    asyncio.create_task(watchdog(heartbeat), name="watchdog")
+    while True:
+        try:
+            await watch_one_connection(status, heartbeat, resume, tv)
+        except Exception as error:
+            # Log only the first failure after a success: the TV refuses connections in standby.
+            if status["reachable"] is not False:
+                log.info("TV not reachable or connection lost: %s", describe(error))
+            status["reachable"] = False
+            tv.connect_failed(error)
+        await sleep_watching_for_resume(RETRY_SECONDS, heartbeat, resume, tv)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+    asyncio.run(main())
