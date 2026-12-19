@@ -1,5 +1,5 @@
 // Command tv-off-sleep suspends the HTPC when the LG TV is turned off with its own remote,
-// and turns the TV off when the HTPC goes to sleep some other way (Sleep in Steam).
+// and turns the TV off when the HTPC goes to sleep some other way (Sleep in Steam) or shuts down.
 //
 // logind refuses the suspend while another program holds a sleep lock (steam-busy does
 // while Steam downloads or processes shaders); it retries until allowed, and stops when the
@@ -107,8 +107,8 @@ func run(ctx context.Context, d *daemon, tv *tvWatcher, signals sleepSignals) {
 	}
 }
 
-// sleepSignals carries logind's announcements. Each sleep announcement holds a function
-// that lets the suspend go on; call it once the TV is off.
+// sleepSignals carries logind's announcements. Each sleep or shutdown announcement, both sent
+// on sleeping, holds a function that lets it go on; call it once the TV is off.
 type sleepSignals struct {
 	resumed  <-chan struct{}
 	sleeping <-chan func()
@@ -297,7 +297,7 @@ func (w *tvWatcher) watch(ctx context.Context, d *daemon, signals sleepSignals) 
 				ready()
 				continue
 			}
-			slog.Info("HTPC is going to sleep with the TV on: turning the TV off")
+			slog.Info("HTPC is going to sleep or shutting down with the TV on: turning the TV off")
 			sleepReady = ready
 			turnOffCtx, cancelTurnOff := context.WithTimeout(ctx, w.answerTimeout)
 			err := conn.turnOff(turnOffCtx)
