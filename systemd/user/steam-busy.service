@@ -3,6 +3,8 @@
 # The "block-weak" lock does not apply to its owner's user, so Steam's own Sleep still works.
 [Unit]
 Description=Hold off sleep while Steam downloads or processes shaders
+# The login screen's user also gets this service, but has no Steam folder, so it would fail there.
+ConditionUser=!@system
 
 [Service]
 ExecStart=/usr/local/bin/steam-busy
